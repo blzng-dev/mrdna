@@ -3,25 +3,87 @@ const {
     MessageFlags,
     ModalBuilder,
     LabelBuilder,
+    TextDisplayBuilder,
     TextInputBuilder,
     TextInputStyle,
     ColorPickerBuilder,
 } = require("discord.js");
 const { syncApplicationEmojis } = require("../../utils/emojiResolver");
+const ROLE_CATEGORIES = require("../../data/role-categories");
+const db = require("../../db");
 
-const BOOSTER_ROLE_ID = "855954434935619584";
-// const BOOSTER_ROLE_ID = "1427145532874166272"; used for testing
+let iconTableReady = null;
+function ensureIconTable() {
+    if (!iconTableReady) {
+        iconTableReady = db
+            .query(
+                `CREATE TABLE IF NOT EXISTS custom_role_icons (
+                    role_id TEXT PRIMARY KEY,
+                    emoji TEXT NOT NULL
+                )`,
+            )
+            .catch((err) => {
+                iconTableReady = null;
+                console.error("Failed to ensure custom_role_icons table:", err);
+            });
+    }
+    return iconTableReady;
+}
 
-const BOUNDARY_ONE_ID = "1424000379712045237";
-const BOUNDARY_TWO_ID = "1424016949288898731";
+async function getSavedRoleIcon(roleId) {
+    try {
+        await ensureIconTable();
+        const res = await db.query(
+            "SELECT emoji FROM custom_role_icons WHERE role_id = $1",
+            [roleId],
+        );
+        return res.rows[0]?.emoji || null;
+    } catch (err) {
+        console.error("Failed to read custom role icon:", err);
+        return null;
+    }
+}
+
+async function saveRoleIcon(roleId, emoji) {
+    try {
+        await ensureIconTable();
+        await db.query(
+            `INSERT INTO custom_role_icons (role_id, emoji)
+             VALUES ($1, $2)
+             ON CONFLICT (role_id) DO UPDATE SET emoji = EXCLUDED.emoji`,
+            [roleId, emoji],
+        );
+    } catch (err) {
+        console.error("Failed to save custom role icon:", err);
+    }
+}
+
+async function deleteRoleIcon(roleId) {
+    try {
+        await ensureIconTable();
+        await db.query("DELETE FROM custom_role_icons WHERE role_id = $1", [
+            roleId,
+        ]);
+    } catch (err) {
+        console.error("Failed to delete custom role icon:", err);
+    }
+}
+
+const CUSTOM_ROLE_CATEGORY = ROLE_CATEGORIES.find(
+    (c) => c.id === "custom_roles",
+);
+if (!CUSTOM_ROLE_CATEGORY) {
+    throw new Error(
+        'Missing "custom_roles" category in data/role-categories.js',
+    );
+}
 
 const LOG_CHANNEL_ID = "1207983772398526504";
 
 const STRINGS = {
     command: {
         name: "custom-role",
-        description:
-            "Booster command to create or edit a personal custom role.",
+        description: "Command to create or edit your custom role.",
     },
     modals: {
         createTitle: "Create Custom Role",
@@ -40,8 +102,27 @@ const STRINGS = {
         },
         emoji: {
             label: "Role Icon",
-            description: "Any server or global emoji. Leave empty for no icon.",
+            description:
+                "Any global emoji or this server's emoji is allowed. Leave empty for no icon.",
             placeholder: "",
+        },
+        perksNotice: (isEditing, hasEnhancedStyles, hasIconsPerk) => {
+            const lines = [];
+            if (!hasEnhancedStyles) {
+                lines.push(
+                    isEditing
+                        ? "**Gradient roles unavailable:** The server does not have Enhanced Role Styles enabled. Changing your primary color will erase any previously saved secondary color. Otherwise, any existing secondary color will be kept until the perk is available again"
+                        : "**Gradient roles unavailable:** The server does not have Enhanced Role Styles enabled",
+                );
+            }
+            if (!hasIconsPerk) {
+                lines.push(
+                    isEditing
+                        ? "**Role icons unavailable:** The server must be Level 2 to set a new role icon. Clear the field to remove your current icon. Otherwise, any existing icon will be kept until the perk is available again"
+                        : "**Role icons unavailable:** The server must be Level 2 to use role icons",
+                );
+            }
+            return lines.join("\n");
         },
     },
     errors: {
@@ -83,7 +164,15 @@ const STRINGS = {
     },
 };
 
-function buildCustomRoleModal(existingUserRole) {
+function buildCustomRoleModal(
+    existingUserRole,
+    savedCustomIcon = null,
+    {
+        hasEnhancedStyles = true,
+        hasIconsPerk = true,
+        showIconField = hasIconsPerk,
+    } = {},
+) {
     const isEditing = Boolean(existingUserRole);
 
     const modal = new ModalBuilder()
@@ -91,6 +180,18 @@ function buildCustomRoleModal(existingUserRole) {
         .setTitle(
             isEditing ? STRINGS.modals.editTitle : STRINGS.modals.createTitle,
         );
+
+    if (!hasEnhancedStyles || !hasIconsPerk) {
+        modal.addTextDisplayComponents(
+            new TextDisplayBuilder().setContent(
+                STRINGS.modals.perksNotice(
+                    isEditing,
+                    hasEnhancedStyles,
+                    hasIconsPerk,
+                ),
+            ),
+        );
+    }
 
     const nameInput = new TextInputBuilder()
         .setCustomId("roleNameInput")
@@ -105,62 +206,70 @@ function buildCustomRoleModal(existingUserRole) {
 
     const nameLabel = new LabelBuilder()
         .setLabel(STRINGS.modals.name.label)
-        .setDescription(STRINGS.modals.name.description)
         .setTextInputComponent(nameInput);
 
     const primaryPicker = new ColorPickerBuilder()
         .setCustomId("rolePrimaryColor")
         .setRequired(false);
 
-    const secondaryPicker = new ColorPickerBuilder()
-        .setCustomId("roleSecondaryColor")
-        .setRequired(false);
-
     if (isEditing) {
         const oldPrimary =
             existingUserRole.colors?.primaryColor ?? existingUserRole.color;
-        const oldSecondary = existingUserRole.colors?.secondaryColor ?? null;
-
         if (oldPrimary > 0) {
             primaryPicker.setDefaultColor(oldPrimary);
-        }
-        if (oldSecondary > 0) {
-            secondaryPicker.setDefaultColor(oldSecondary);
         }
     }
 
     const primaryLabel = new LabelBuilder()
         .setLabel(STRINGS.modals.primaryColor.label)
-        .setDescription(STRINGS.modals.primaryColor.description)
         .setColorPickerComponent(primaryPicker);
 
-    const secondaryLabel = new LabelBuilder()
-        .setLabel(STRINGS.modals.secondaryColor.label)
-        .setDescription(STRINGS.modals.secondaryColor.description)
-        .setColorPickerComponent(secondaryPicker);
+    modal.addLabelComponents(nameLabel, primaryLabel);
 
-    const emojiInput = new TextInputBuilder()
-        .setCustomId("roleEmojiInput")
-        .setStyle(TextInputStyle.Short)
-        .setPlaceholder(STRINGS.modals.emoji.placeholder)
-        .setRequired(false)
-        .setMaxLength(100);
+    if (hasEnhancedStyles) {
+        const secondaryPicker = new ColorPickerBuilder()
+            .setCustomId("roleSecondaryColor")
+            .setRequired(false);
 
-    if (isEditing && existingUserRole.unicodeEmoji) {
-        emojiInput.setValue(existingUserRole.unicodeEmoji);
+        if (isEditing) {
+            const oldSecondary =
+                existingUserRole.colors?.secondaryColor ?? null;
+            if (oldSecondary > 0) {
+                secondaryPicker.setDefaultColor(oldSecondary);
+            }
+        }
+
+        const secondaryLabel = new LabelBuilder()
+            .setLabel(STRINGS.modals.secondaryColor.label)
+            .setDescription(STRINGS.modals.secondaryColor.description)
+            .setColorPickerComponent(secondaryPicker);
+
+        modal.addLabelComponents(secondaryLabel);
     }
 
-    const emojiLabel = new LabelBuilder()
-        .setLabel(STRINGS.modals.emoji.label)
-        .setDescription(STRINGS.modals.emoji.description)
-        .setTextInputComponent(emojiInput);
+    if (showIconField) {
+        const emojiInput = new TextInputBuilder()
+            .setCustomId("roleEmojiInput")
+            .setStyle(TextInputStyle.Short)
+            .setPlaceholder(STRINGS.modals.emoji.placeholder)
+            .setRequired(false)
+            .setMaxLength(100);
 
-    modal.addLabelComponents(
-        nameLabel,
-        primaryLabel,
-        secondaryLabel,
-        emojiLabel,
-    );
+        const existingEmojiValue = isEditing
+            ? existingUserRole.unicodeEmoji || savedCustomIcon
+            : null;
+        if (existingEmojiValue) {
+            emojiInput.setValue(existingEmojiValue.slice(0, 100));
+        }
+
+        const emojiLabel = new LabelBuilder()
+            .setLabel(STRINGS.modals.emoji.label)
+            .setDescription(STRINGS.modals.emoji.description)
+            .setTextInputComponent(emojiInput);
+
+        modal.addLabelComponents(emojiLabel);
+    }
+
     return modal;
 }
 
@@ -174,18 +283,21 @@ module.exports = {
             const { existingUserRole, upperPosition, member } =
                 await findUserCustomRole(interaction);
 
-            let isAllowed = member.roles.cache.has(BOOSTER_ROLE_ID);
+            const hasCustomRoleAccess = (m) =>
+                (CUSTOM_ROLE_CATEGORY.bypassUsers || []).includes(m.id) ||
+                (CUSTOM_ROLE_CATEGORY.requiredRoles || []).some((roleId) =>
+                    m.roles.cache.has(roleId),
+                );
+
+            let isAllowed = hasCustomRoleAccess(member);
 
             if (!isAllowed && existingUserRole) {
-                isAllowed = existingUserRole.members.some((m) =>
-                    m.roles.cache.has(BOOSTER_ROLE_ID),
-                );
+                isAllowed = existingUserRole.members.some(hasCustomRoleAccess);
 
                 if (!isAllowed) {
                     await interaction.guild.members.fetch();
-                    isAllowed = existingUserRole.members.some((m) =>
-                        m.roles.cache.has(BOOSTER_ROLE_ID),
-                    );
+                    isAllowed =
+                        existingUserRole.members.some(hasCustomRoleAccess);
                 }
             }
 
@@ -197,7 +309,25 @@ module.exports = {
                 });
             }
 
-            const modal = buildCustomRoleModal(existingUserRole);
+            const hasEnhancedStyles = interaction.guild.features.includes(
+                "ENHANCED_ROLE_COLORS",
+            );
+            const hasIconsPerk = interaction.guild.premiumTier >= 2;
+            const hasExistingIcon = Boolean(
+                existingUserRole?.icon || existingUserRole?.unicodeEmoji,
+            );
+            const showIconField = hasIconsPerk || hasExistingIcon;
+
+            const savedCustomIcon =
+                existingUserRole?.icon && !existingUserRole.unicodeEmoji
+                    ? await getSavedRoleIcon(existingUserRole.id)
+                    : null;
+
+            const modal = buildCustomRoleModal(
+                existingUserRole,
+                savedCustomIcon,
+                { hasEnhancedStyles, hasIconsPerk, showIconField },
+            );
             await interaction.showModal(modal);
 
             let modalSubmit;
@@ -221,13 +351,14 @@ module.exports = {
                 "rolePrimaryColor",
                 false,
             );
-            const pickedSecondary = modalSubmit.fields.getPickedColor(
-                "roleSecondaryColor",
-                false,
-            );
-            const rawEmoji =
-                modalSubmit.fields.getTextInputValue("roleEmojiInput").trim() ||
-                null;
+            const pickedSecondary = hasEnhancedStyles
+                ? modalSubmit.fields.getPickedColor("roleSecondaryColor", false)
+                : null;
+            const rawEmoji = showIconField
+                ? modalSubmit.fields
+                      .getTextInputValue("roleEmojiInput")
+                      .trim() || null
+                : null;
 
             if (existingUserRole) {
                 await handleEdit(
@@ -239,6 +370,8 @@ module.exports = {
                     pickedPrimary,
                     pickedSecondary,
                     rawEmoji,
+                    savedCustomIcon,
+                    showIconField,
                 );
             } else {
                 await handleCreate(
@@ -297,9 +430,9 @@ async function handleCreate(
         });
     }
 
-    const { clearEmoji, roleIconUrl, unicodeEmoji } = emojiResolution;
+    const { roleIconUrl, unicodeEmoji } = emojiResolution;
 
-    if (rawEmoji && !clearEmoji && guild.premiumTier < 2) {
+    if (rawEmoji && guild.premiumTier < 2) {
         return replyInteraction.followUp({
             content: STRINGS.errors.tierTooLowForIcons,
             flags: MessageFlags.Ephemeral,
@@ -346,6 +479,7 @@ async function handleCreate(
     if (roleIconUrl) {
         try {
             await newRole.edit({ icon: roleIconUrl, unicodeEmoji: null });
+            await saveRoleIcon(newRole.id, rawEmoji);
             replyMsg += STRINGS.messages.iconCustomSet;
             emojiStringForLog = rawEmoji;
         } catch (error) {
@@ -387,17 +521,26 @@ async function handleEdit(
     pickedPrimary,
     pickedSecondary,
     rawEmoji,
+    savedCustomIcon = null,
+    showIconField = guild.premiumTier >= 2,
 ) {
-    const emojiClearedExplicitly = Boolean(
-        rawEmoji && ["none", "null", "false"].includes(rawEmoji.toLowerCase()),
-    );
-    const unicodeCleared = !rawEmoji && Boolean(existingUserRole.unicodeEmoji);
-    const clearEmoji = emojiClearedExplicitly || unicodeCleared;
+    const previousEmoji =
+        existingUserRole.unicodeEmoji || savedCustomIcon || null;
+    const clearEmoji = showIconField && !rawEmoji && Boolean(previousEmoji);
     const emojiChanged =
+        showIconField &&
         !clearEmoji &&
         Boolean(rawEmoji) &&
-        rawEmoji !== existingUserRole.unicodeEmoji;
+        rawEmoji !== previousEmoji;
     const emojiInput = emojiChanged ? rawEmoji : null;
+
+    if (emojiInput && guild.premiumTier < 2) {
+        return replyInteraction.followUp({
+            content: STRINGS.errors.tierTooLowForIcons,
+            flags: MessageFlags.Ephemeral,
+            allowedMentions: { parse: [] },
+        });
+    }
 
     const emojiResolution = await resolveRoleEmoji(
         replyInteraction.client,
@@ -414,14 +557,6 @@ async function handleEdit(
 
     const { roleIconUrl, unicodeEmoji } = emojiResolution;
 
-    if (emojiInput && guild.premiumTier < 2) {
-        return replyInteraction.followUp({
-            content: STRINGS.errors.tierTooLowForIcons,
-            flags: MessageFlags.Ephemeral,
-            allowedMentions: { parse: [] },
-        });
-    }
-
     const oldPrimary =
         existingUserRole.colors?.primaryColor ?? existingUserRole.color;
     const oldSecondary = existingUserRole.colors?.secondaryColor ?? null;
@@ -433,7 +568,7 @@ async function handleEdit(
         !rawEmoji &&
         !oldPrimary &&
         !oldSecondary &&
-        !existingUserRole.unicodeEmoji
+        !previousEmoji
     ) {
         return replyInteraction.followUp({
             content: STRINGS.errors.noEditFieldsProvided,
@@ -451,22 +586,23 @@ async function handleEdit(
     const newPrimary = pickedPrimary;
     const newSecondary = pickedSecondary;
 
-    if (newPrimary && newSecondary) {
-        if (hasEnhancedStyles) {
+    if (hasEnhancedStyles) {
+        if (newPrimary && newSecondary) {
             editOptions.colors = {
                 primaryColor: newPrimary,
                 secondaryColor: newSecondary,
             };
-        } else {
+        } else if (newPrimary) {
             editOptions.colors = { primaryColor: newPrimary };
+        } else if (newSecondary) {
+            // Triggers if primary was cleared but secondary was kept/provided
+            editOptions.colors = { primaryColor: newSecondary };
+        } else {
+            editOptions.colors = { primaryColor: 0 };
         }
-    } else if (newPrimary) {
-        editOptions.colors = { primaryColor: newPrimary };
-    } else if (newSecondary) {
-        // Triggers if primary was cleared but secondary was kept/provided
-        editOptions.colors = { primaryColor: newSecondary };
-    } else {
-        editOptions.colors = { primaryColor: 0 };
+    } else if ((pickedPrimary ?? 0) !== (oldPrimary ?? 0)) {
+        // Primary color was edited while gradients are disabled; erases any saved secondary color
+        editOptions.colors = { primaryColor: pickedPrimary ?? 0 };
     }
 
     const updatedRole = await existingUserRole.edit(editOptions);
@@ -477,6 +613,7 @@ async function handleEdit(
     if (clearEmoji) {
         try {
             await updatedRole.edit({ icon: null, unicodeEmoji: null });
+            await deleteRoleIcon(updatedRole.id);
             replyMsg += STRINGS.messages.iconRemoved;
             emojiStringForLog = "removed";
         } catch (error) {
@@ -486,6 +623,7 @@ async function handleEdit(
     } else if (roleIconUrl) {
         try {
             await updatedRole.edit({ icon: roleIconUrl, unicodeEmoji: null });
+            await saveRoleIcon(updatedRole.id, emojiInput);
             replyMsg += STRINGS.messages.iconCustomUpdated;
             emojiStringForLog = emojiInput;
         } catch (error) {
@@ -495,6 +633,7 @@ async function handleEdit(
     } else if (unicodeEmoji) {
         try {
             await updatedRole.edit({ icon: null, unicodeEmoji });
+            await deleteRoleIcon(updatedRole.id);
             replyMsg += STRINGS.messages.iconUnicodeUpdated(unicodeEmoji);
             emojiStringForLog = unicodeEmoji;
         } catch (error) {
@@ -530,16 +669,6 @@ async function handleEdit(
 async function resolveRoleEmoji(client, guild, rawEmoji) {
     if (!rawEmoji) {
         return {
-            clearEmoji: false,
-            roleIconUrl: null,
-            unicodeEmoji: null,
-            error: null,
-        };
-    }
-
-    if (["none", "null", "false"].includes(rawEmoji.toLowerCase())) {
-        return {
-            clearEmoji: true,
             roleIconUrl: null,
             unicodeEmoji: null,
             error: null,
@@ -617,17 +746,20 @@ async function resolveRoleEmoji(client, guild, rawEmoji) {
 }
 
 async function findUserCustomRole(interaction) {
-    const [boundaryOneRole, boundaryTwoRole] = await Promise.all([
-        interaction.guild.roles.fetch(BOUNDARY_ONE_ID),
-        interaction.guild.roles.fetch(BOUNDARY_TWO_ID),
+    const [roles, member] = await Promise.all([
         interaction.guild.roles.fetch(),
+        interaction.guild.members.fetch({
+            user: interaction.user.id,
+            force: true,
+        }),
     ]);
+
+    const boundaryOneRole = roles.get(CUSTOM_ROLE_CATEGORY.minId);
+    const boundaryTwoRole = roles.get(CUSTOM_ROLE_CATEGORY.maxId);
 
     if (!boundaryOneRole || !boundaryTwoRole) {
         throw new Error("Custom role boundaries are not configured correctly.");
     }
-
-    const member = await interaction.guild.members.fetch(interaction.user.id);
 
     const lowerPosition = Math.min(
         boundaryOneRole.position,
@@ -638,13 +770,14 @@ async function findUserCustomRole(interaction) {
         boundaryTwoRole.position,
     );
 
-    const customRolesInCategory = interaction.guild.roles.cache.filter(
+    const customRolesInCategory = roles.filter(
         (role) =>
             role.position > lowerPosition && role.position < upperPosition,
     );
 
     const existingUserRole =
         member.roles.cache.find((role) => customRolesInCategory.has(role.id)) ||
+        customRolesInCategory.find((role) => role.members.has(member.id)) ||
         null;
 
     return { existingUserRole, upperPosition, member };

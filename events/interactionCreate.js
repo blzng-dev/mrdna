@@ -547,6 +547,7 @@ module.exports = {
                     let allCosmeticRoleIds = [];
                     await interaction.guild.roles.fetch();
                     for (const cat of ROLE_CATEGORIES) {
+                        if (cat.showInPicker === false) continue;
                         const minRole = interaction.guild.roles.cache.get(
                             cat.minId,
                         );
@@ -973,6 +974,7 @@ async function handleGradientSelection(interaction, customId, selectedValue) {
     let rolesToRemoveIds = [];
 
     for (const c of ROLE_CATEGORIES) {
+        if (c.showInPicker === false) continue;
         const cHasIcon = c.hasIcon || false;
         if (cHasIcon === targetHasIcon) {
             const min = interaction.guild.roles.cache.get(c.minId);

@@ -32,7 +32,7 @@ const STRINGS = {
     WINNER_ANNOUNCE: (winners, prize, host) => {
         let text = `:sound: Congratulations ${winners}! You won **${prize}**!`;
         if (host) {
-            text += `\n-# Please enable DMs from the server so that <@${host}> can send you **${prize}**.`;
+            text += `\n-# Please enable DMs from the server so that you can receive your **${prize}**.`;
         } else {
             text += `\n-# Please enable DMs from the server so that you can receive your **${prize}**.`;
         }
@@ -42,7 +42,7 @@ const STRINGS = {
     WINNER_REROLL: (winners, prize, host) => {
         let text = `:sync: **Reroll:** Congratulations ${winners}! You are the new winner(s) of **${prize}**!`;
         if (host) {
-            text += `\n-# Please enable DMs from the server so that <@${host}> can send you **${prize}**.`;
+            text += `\n-# Please enable DMs from the server so that you can receive your **${prize}**.`;
         } else {
             text += `\n-# Please enable DMs from the server so that you can receive your **${prize}**.`;
         }
@@ -246,10 +246,12 @@ async function endGiveaway(client, giveaway, { force = false } = {}) {
                 // If it failed because ends_at was extended into the future, reschedule
                 const { rows } = await db.query(
                     "SELECT * FROM utility.giveaways WHERE id = $1 AND status = 'active'",
-                    [giveaway.id]
+                    [giveaway.id],
                 );
                 if (rows.length > 0) {
-                    const { scheduleGiveaway } = require('../jobs/giveawayWorker');
+                    const {
+                        scheduleGiveaway,
+                    } = require("../jobs/giveawayWorker");
                     scheduleGiveaway(rows[0]);
                 }
             }
@@ -260,7 +262,7 @@ async function endGiveaway(client, giveaway, { force = false } = {}) {
 
         // Clean up any remaining in-memory timer
         try {
-            const { cancelGiveawayTimer } = require('../jobs/giveawayWorker');
+            const { cancelGiveawayTimer } = require("../jobs/giveawayWorker");
             cancelGiveawayTimer(current.id);
         } catch (_) {}
         const entries = current.entries || [];
@@ -276,10 +278,10 @@ async function endGiveaway(client, giveaway, { force = false } = {}) {
         }
 
         // Save chosen winners to DB
-        await db.query("UPDATE utility.giveaways SET winners = $1 WHERE id = $2", [
-            winners,
-            current.id,
-        ]);
+        await db.query(
+            "UPDATE utility.giveaways SET winners = $1 WHERE id = $2",
+            [winners, current.id],
+        );
         current.winners = winners;
 
         // Fetch channel and message

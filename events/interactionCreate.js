@@ -213,6 +213,8 @@ module.exports = {
                     interaction.customId.startsWith("message_modal_")
                 ) {
                     commandName = "message";
+                } else if (interaction.customId.startsWith("dm_modal_")) {
+                    commandName = "dm";
                 } else if (
                     interaction.customId.startsWith("edit_message_modal")
                 ) {

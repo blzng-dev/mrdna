@@ -2,9 +2,10 @@ const {
     SlashCommandBuilder,
     MessageFlags,
     ModalBuilder,
+    LabelBuilder,
     TextInputBuilder,
     TextInputStyle,
-    ActionRowBuilder,
+    ColorPickerBuilder,
 } = require("discord.js");
 const { syncApplicationEmojis } = require("../../utils/emojiResolver");
 
@@ -19,51 +20,62 @@ const LOG_CHANNEL_ID = "1207983772398526504";
 const STRINGS = {
     command: {
         name: "custom-role",
-        description: "Booster command to create or edit a personal custom role.",
-        options: {
-            name: {
-                name: "name",
-                description: "The name for your custom role.",
-            },
-            primary: {
-                name: "primary",
-                description: "A primary color hex code for your role",
-            },
-            secondary: {
-                name: "secondary",
-                description: "A secondary color hex code for your role.",
-            },
-            emoji: {
-                name: "emoji",
-                description: "A server / global emoji to use as your role icon.",
-            },
-        },
+        description:
+            "Booster command to create or edit a personal custom role.",
     },
     modals: {
         createTitle: "Create Custom Role",
-        roleNameLabel: "What should your role be named?",
+        editTitle: "Edit Custom Role",
+        name: {
+            label: "Role Name",
+            placeholder: "Enter role name",
+        },
+        primaryColor: {
+            label: "Primary Color",
+        },
+        secondaryColor: {
+            label: "Secondary Color",
+            description:
+                "Fill this if you want a gradient role. Clear color selection to revert to solid color role",
+        },
+        emoji: {
+            label: "Role Icon",
+            description: "Any server or global emoji. Leave empty for no icon.",
+            placeholder: "",
+        },
     },
     errors: {
-        boosterOnly: "This command is a special perk for server boosters. Please boost the server to use it!",
-        genericError: (msg) => `An error occurred: ${msg}. If this persists, please contact an admin.`,
-        invalidPrimaryHex: "The primary color you provided is not a valid hex code. Please use a format like `#FF5733` or `FF5733`.",
-        invalidSecondaryHex: "The secondary color you provided is not a valid hex code. Please use a format like `#FF5733` or `FF5733`.",
-        tierTooLowForIcons: "Your server must be Boost Level 2 to use role icons.",
-        customEmojiNotFound: "Could not find that custom emoji in this server or global emojis. Other server emojis are not supported.",
-        noEditFieldsProvided: "You must provide a new name, a new color, or a new emoji to edit your role.",
-        iconFailed: "\n\n**Warning:** Failed to set role icon. The emoji provided appears to be invalid or unsupported.",
+        boosterOnly:
+            "Custom role is a perk for server boosters. Please boost the server to use this command.",
+        genericError: (msg) =>
+            `An error occurred: ${msg}. If this persists, please contact an admin.`,
+        tierTooLowForIcons:
+            "Your server must be Boost Level 2 to use role icons.",
+        customEmojiNotFound:
+            "Could not find that custom emoji in this server or global emojis. Other server emojis are not supported.",
+        noEditFieldsProvided:
+            "You must provide a new name, a new color, an emoji, or select a field to clear.",
+        iconFailed:
+            "\n\n**Warning:** Failed to set role icon. The emoji provided appears to be invalid or unsupported.",
         iconRemoveFailed: "\n\n**Warning:** Failed to remove role icon.",
-        gradientNotSupported: "\n\n**Warning:** Gradient could not be applied because the server does not have Enhanced Role Styles enabled yet.",
+        gradientNotSupported:
+            "\n\n**Warning:** Gradient could not be applied because the server does not have Enhanced Role Styles enabled yet.",
     },
     messages: {
-        roleCreated: (roleId) => `Your new custom role <@&${roleId}> has been created and assigned to you!`,
-        roleUpdated: (roleId) => `Your custom role <@&${roleId}> has been successfully updated!`,
-        iconCustomSet: "\n\n**Role Icon:** Icon set to the selected custom emoji.",
+        roleCreated: (roleId) =>
+            `Your new custom role <@&${roleId}> has been created and assigned to you!`,
+        roleUpdated: (roleId) =>
+            `Your custom role <@&${roleId}> has been successfully updated!`,
+        iconCustomSet:
+            "\n\n**Role Icon:** Icon set to the selected custom emoji.",
         iconUnicodeSet: (emoji) => `\n\n**Role Icon:** Icon set to ${emoji}.`,
-        iconCustomUpdated: "\n\n**Role Icon:** Icon updated to the selected custom emoji.",
-        iconUnicodeUpdated: (emoji) => `\n\n**Role Icon:** Icon updated to ${emoji}.`,
+        iconCustomUpdated:
+            "\n\n**Role Icon:** Icon updated to the selected custom emoji.",
+        iconUnicodeUpdated: (emoji) =>
+            `\n\n**Role Icon:** Icon updated to ${emoji}.`,
         iconRemoved: "\n\n**Role Icon:** Icon removed.",
-        gradientApplied: "\n\n**Gradient Applied:** Gradient colors applied successfully!",
+        gradientApplied:
+            "\n\n**Gradient Applied:** Gradient colors applied successfully!",
         auditReasonCreated: (tag) => `Custom role created for booster ${tag}`,
         auditReasonUpdated: (tag) => `Custom role updated for booster ${tag}`,
         logMessage: (memberMention, action, roleMention, emojiString) =>
@@ -71,34 +83,91 @@ const STRINGS = {
     },
 };
 
+function buildCustomRoleModal(existingUserRole) {
+    const isEditing = Boolean(existingUserRole);
+
+    const modal = new ModalBuilder()
+        .setCustomId("customRoleModal")
+        .setTitle(
+            isEditing ? STRINGS.modals.editTitle : STRINGS.modals.createTitle,
+        );
+
+    const nameInput = new TextInputBuilder()
+        .setCustomId("roleNameInput")
+        .setStyle(TextInputStyle.Short)
+        .setPlaceholder(STRINGS.modals.name.placeholder)
+        .setRequired(true)
+        .setMaxLength(100);
+
+    if (isEditing && existingUserRole.name) {
+        nameInput.setValue(existingUserRole.name.slice(0, 100));
+    }
+
+    const nameLabel = new LabelBuilder()
+        .setLabel(STRINGS.modals.name.label)
+        .setDescription(STRINGS.modals.name.description)
+        .setTextInputComponent(nameInput);
+
+    const primaryPicker = new ColorPickerBuilder()
+        .setCustomId("rolePrimaryColor")
+        .setRequired(false);
+
+    const secondaryPicker = new ColorPickerBuilder()
+        .setCustomId("roleSecondaryColor")
+        .setRequired(false);
+
+    if (isEditing) {
+        const oldPrimary =
+            existingUserRole.colors?.primaryColor ?? existingUserRole.color;
+        const oldSecondary = existingUserRole.colors?.secondaryColor ?? null;
+
+        if (oldPrimary > 0) {
+            primaryPicker.setDefaultColor(oldPrimary);
+        }
+        if (oldSecondary > 0) {
+            secondaryPicker.setDefaultColor(oldSecondary);
+        }
+    }
+
+    const primaryLabel = new LabelBuilder()
+        .setLabel(STRINGS.modals.primaryColor.label)
+        .setDescription(STRINGS.modals.primaryColor.description)
+        .setColorPickerComponent(primaryPicker);
+
+    const secondaryLabel = new LabelBuilder()
+        .setLabel(STRINGS.modals.secondaryColor.label)
+        .setDescription(STRINGS.modals.secondaryColor.description)
+        .setColorPickerComponent(secondaryPicker);
+
+    const emojiInput = new TextInputBuilder()
+        .setCustomId("roleEmojiInput")
+        .setStyle(TextInputStyle.Short)
+        .setPlaceholder(STRINGS.modals.emoji.placeholder)
+        .setRequired(false)
+        .setMaxLength(100);
+
+    if (isEditing && existingUserRole.unicodeEmoji) {
+        emojiInput.setValue(existingUserRole.unicodeEmoji);
+    }
+
+    const emojiLabel = new LabelBuilder()
+        .setLabel(STRINGS.modals.emoji.label)
+        .setDescription(STRINGS.modals.emoji.description)
+        .setTextInputComponent(emojiInput);
+
+    modal.addLabelComponents(
+        nameLabel,
+        primaryLabel,
+        secondaryLabel,
+        emojiLabel,
+    );
+    return modal;
+}
+
 module.exports = {
     data: new SlashCommandBuilder()
         .setName(STRINGS.command.name)
-        .setDescription(STRINGS.command.description)
-        .addStringOption((option) =>
-            option
-                .setName(STRINGS.command.options.name.name)
-                .setDescription(STRINGS.command.options.name.description)
-                .setRequired(false),
-        )
-        .addStringOption((option) =>
-            option
-                .setName(STRINGS.command.options.primary.name)
-                .setDescription(STRINGS.command.options.primary.description)
-                .setRequired(false),
-        )
-        .addStringOption((option) =>
-            option
-                .setName(STRINGS.command.options.secondary.name)
-                .setDescription(STRINGS.command.options.secondary.description)
-                .setRequired(false),
-        )
-        .addStringOption((option) =>
-            option
-                .setName(STRINGS.command.options.emoji.name)
-                .setDescription(STRINGS.command.options.emoji.description)
-                .setRequired(false),
-        ),
+        .setDescription(STRINGS.command.description),
 
     async execute(interaction) {
         try {
@@ -108,13 +177,11 @@ module.exports = {
             let isAllowed = member.roles.cache.has(BOOSTER_ROLE_ID);
 
             if (!isAllowed && existingUserRole) {
-                // Check if any member with this custom role is a booster
                 isAllowed = existingUserRole.members.some((m) =>
                     m.roles.cache.has(BOOSTER_ROLE_ID),
                 );
 
                 if (!isAllowed) {
-                    // Fetch members to ensure offline boosters are checked
                     await interaction.guild.members.fetch();
                     isAllowed = existingUserRole.members.some((m) =>
                         m.roles.cache.has(BOOSTER_ROLE_ID),
@@ -126,76 +193,62 @@ module.exports = {
                 return interaction.reply({
                     content: STRINGS.errors.boosterOnly,
                     flags: MessageFlags.Ephemeral,
+                    allowedMentions: { parse: [] },
                 });
             }
 
-            let finalRoleName = interaction.options.getString(STRINGS.command.options.name.name);
-            const rawPrimary = interaction.options.getString(STRINGS.command.options.primary.name);
-            const rawSecondary = interaction.options.getString(STRINGS.command.options.secondary.name);
-            const rawEmoji = interaction.options.getString(STRINGS.command.options.emoji.name);
+            const modal = buildCustomRoleModal(existingUserRole);
+            await interaction.showModal(modal);
 
-            let replyInteraction = interaction;
-
-            // Trigger modal if creating a new role without specifying a name
-            if (!existingUserRole && !finalRoleName) {
-                const modal = new ModalBuilder()
-                    .setCustomId("customRoleNameModal")
-                    .setTitle(STRINGS.modals.createTitle);
-
-                const nameInput = new TextInputBuilder()
-                    .setCustomId("roleNameInput")
-                    .setLabel(STRINGS.modals.roleNameLabel)
-                    .setStyle(TextInputStyle.Short)
-                    .setRequired(true)
-                    .setMaxLength(100);
-
-                modal.addComponents(
-                    new ActionRowBuilder().addComponents(nameInput),
-                );
-
-                await interaction.showModal(modal);
-
-                try {
-                    const modalSubmit = await interaction.awaitModalSubmit({
-                        filter: (i) =>
-                            i.customId === "customRoleNameModal" &&
-                            i.user.id === interaction.user.id,
-                        time: 300000, // 5 minutes to submit
-                    });
-
-                    finalRoleName =
-                        modalSubmit.fields.getTextInputValue("roleNameInput");
-                    await modalSubmit.deferReply({
-                        flags: MessageFlags.Ephemeral,
-                    });
-                    replyInteraction = modalSubmit;
-                } catch (err) {
-                    return; // Timeout or dismissed modal
-                }
-            } else {
-                await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+            let modalSubmit;
+            try {
+                modalSubmit = await interaction.awaitModalSubmit({
+                    filter: (i) =>
+                        i.customId === "customRoleModal" &&
+                        i.user.id === interaction.user.id,
+                    time: 300000,
+                });
+            } catch {
+                return;
             }
+
+            await modalSubmit.deferReply({ flags: MessageFlags.Ephemeral });
+
+            const roleName =
+                modalSubmit.fields.getTextInputValue("roleNameInput").trim() ||
+                null;
+            const pickedPrimary = modalSubmit.fields.getPickedColor(
+                "rolePrimaryColor",
+                false,
+            );
+            const pickedSecondary = modalSubmit.fields.getPickedColor(
+                "roleSecondaryColor",
+                false,
+            );
+            const rawEmoji =
+                modalSubmit.fields.getTextInputValue("roleEmojiInput").trim() ||
+                null;
 
             if (existingUserRole) {
                 await handleEdit(
-                    replyInteraction,
+                    modalSubmit,
                     interaction.guild,
                     member,
                     existingUserRole,
-                    finalRoleName,
-                    rawPrimary,
-                    rawSecondary,
+                    roleName,
+                    pickedPrimary,
+                    pickedSecondary,
                     rawEmoji,
                 );
             } else {
                 await handleCreate(
-                    replyInteraction,
+                    modalSubmit,
                     interaction.guild,
                     member,
                     upperPosition,
-                    finalRoleName,
-                    rawPrimary,
-                    rawSecondary,
+                    roleName,
+                    pickedPrimary,
+                    pickedSecondary,
                     rawEmoji,
                 );
             }
@@ -207,11 +260,13 @@ module.exports = {
                     await interaction.followUp({
                         content: errorMessage,
                         flags: MessageFlags.Ephemeral,
+                        allowedMentions: { parse: [] },
                     });
                 } else {
                     await interaction.reply({
                         content: errorMessage,
                         flags: MessageFlags.Ephemeral,
+                        allowedMentions: { parse: [] },
                     });
                 }
             } catch (e) {}
@@ -225,22 +280,10 @@ async function handleCreate(
     member,
     upperPosition,
     roleName,
-    rawPrimary,
-    rawSecondary,
+    pickedPrimary,
+    pickedSecondary,
     rawEmoji,
 ) {
-    let clearPrimary =
-        rawPrimary &&
-        ["none", "null", "false"].includes(rawPrimary.toLowerCase());
-    let validPrimaryColor = clearPrimary ? null : validateColor(rawPrimary);
-
-    let clearSecondary =
-        rawSecondary &&
-        ["none", "null", "false"].includes(rawSecondary.toLowerCase());
-    let validSecondaryColor = clearSecondary
-        ? null
-        : validateColor(rawSecondary);
-
     const emojiResolution = await resolveRoleEmoji(
         replyInteraction.client,
         guild,
@@ -250,38 +293,22 @@ async function handleCreate(
         return replyInteraction.followUp({
             content: emojiResolution.error,
             flags: MessageFlags.Ephemeral,
+            allowedMentions: { parse: [] },
         });
     }
 
     const { clearEmoji, roleIconUrl, unicodeEmoji } = emojiResolution;
 
-    if (rawPrimary && !clearPrimary && validPrimaryColor === false) {
-        return replyInteraction.followUp({
-            content: STRINGS.errors.invalidPrimaryHex,
-            flags: MessageFlags.Ephemeral,
-        });
-    }
-
-    if (rawSecondary && !clearSecondary && validSecondaryColor === false) {
-        return replyInteraction.followUp({
-            content: STRINGS.errors.invalidSecondaryHex,
-            flags: MessageFlags.Ephemeral,
-        });
-    }
-
     if (rawEmoji && !clearEmoji && guild.premiumTier < 2) {
         return replyInteraction.followUp({
             content: STRINGS.errors.tierTooLowForIcons,
             flags: MessageFlags.Ephemeral,
+            allowedMentions: { parse: [] },
         });
     }
 
-    let newPrimary = validPrimaryColor
-        ? parseInt(validPrimaryColor.replace(/^#/, ""), 16)
-        : null;
-    let newSecondary = validSecondaryColor
-        ? parseInt(validSecondaryColor.replace(/^#/, ""), 16)
-        : null;
+    let newPrimary = pickedPrimary;
+    let newSecondary = pickedSecondary;
 
     // Creation rule: If only secondary is provided, create a solid color role with that secondary color
     if (!newPrimary && newSecondary) {
@@ -290,7 +317,7 @@ async function handleCreate(
     }
 
     const hasEnhancedStyles = guild.features.includes("ENHANCED_ROLE_COLORS");
-    let roleOptions = {
+    const roleOptions = {
         name: roleName,
         permissions: [],
         position: upperPosition - 1,
@@ -314,7 +341,6 @@ async function handleCreate(
     await member.roles.add(newRole.id);
 
     let replyMsg = STRINGS.messages.roleCreated(newRole.id);
-
     let emojiStringForLog = null;
 
     if (roleIconUrl) {
@@ -328,7 +354,7 @@ async function handleCreate(
         }
     } else if (unicodeEmoji) {
         try {
-            await newRole.edit({ icon: null, unicodeEmoji: unicodeEmoji });
+            await newRole.edit({ icon: null, unicodeEmoji });
             replyMsg += STRINGS.messages.iconUnicodeSet(unicodeEmoji);
             emojiStringForLog = unicodeEmoji;
         } catch (error) {
@@ -346,6 +372,7 @@ async function handleCreate(
     await replyInteraction.followUp({
         content: replyMsg,
         flags: MessageFlags.Ephemeral,
+        allowedMentions: { parse: [] },
     });
 
     await sendLogMessage(guild, "created", newRole, member, emojiStringForLog);
@@ -357,84 +384,72 @@ async function handleEdit(
     member,
     existingUserRole,
     roleName,
-    rawPrimary,
-    rawSecondary,
+    pickedPrimary,
+    pickedSecondary,
     rawEmoji,
 ) {
-    let clearPrimary =
-        rawPrimary &&
-        ["none", "null", "false"].includes(rawPrimary.toLowerCase());
-    let validPrimaryColor = clearPrimary ? null : validateColor(rawPrimary);
-
-    let clearSecondary =
-        rawSecondary &&
-        ["none", "null", "false"].includes(rawSecondary.toLowerCase());
-    let validSecondaryColor = clearSecondary
-        ? null
-        : validateColor(rawSecondary);
+    const emojiClearedExplicitly = Boolean(
+        rawEmoji && ["none", "null", "false"].includes(rawEmoji.toLowerCase()),
+    );
+    const unicodeCleared = !rawEmoji && Boolean(existingUserRole.unicodeEmoji);
+    const clearEmoji = emojiClearedExplicitly || unicodeCleared;
+    const emojiChanged =
+        !clearEmoji &&
+        Boolean(rawEmoji) &&
+        rawEmoji !== existingUserRole.unicodeEmoji;
+    const emojiInput = emojiChanged ? rawEmoji : null;
 
     const emojiResolution = await resolveRoleEmoji(
         replyInteraction.client,
         guild,
-        rawEmoji,
+        emojiInput,
     );
     if (emojiResolution.error) {
         return replyInteraction.followUp({
             content: emojiResolution.error,
             flags: MessageFlags.Ephemeral,
+            allowedMentions: { parse: [] },
         });
     }
 
-    const { clearEmoji, roleIconUrl, unicodeEmoji } = emojiResolution;
+    const { roleIconUrl, unicodeEmoji } = emojiResolution;
 
-    if (rawPrimary && !clearPrimary && validPrimaryColor === false) {
-        return replyInteraction.followUp({
-            content: STRINGS.errors.invalidPrimaryHex,
-            flags: MessageFlags.Ephemeral,
-        });
-    }
-
-    if (rawSecondary && !clearSecondary && validSecondaryColor === false) {
-        return replyInteraction.followUp({
-            content: STRINGS.errors.invalidSecondaryHex,
-            flags: MessageFlags.Ephemeral,
-        });
-    }
-
-    if (rawEmoji && !clearEmoji && guild.premiumTier < 2) {
+    if (emojiInput && guild.premiumTier < 2) {
         return replyInteraction.followUp({
             content: STRINGS.errors.tierTooLowForIcons,
             flags: MessageFlags.Ephemeral,
+            allowedMentions: { parse: [] },
         });
     }
-
-    if (!roleName && !rawPrimary && !rawSecondary && !rawEmoji) {
-        return replyInteraction.followUp({
-            content: STRINGS.errors.noEditFieldsProvided,
-            flags: MessageFlags.Ephemeral,
-        });
-    }
-
-    const hasEnhancedStyles = guild.features.includes("ENHANCED_ROLE_COLORS");
-    let editOptions = {
-        name: roleName || existingUserRole.name,
-        reason: STRINGS.messages.auditReasonUpdated(member.user.tag),
-    };
 
     const oldPrimary =
         existingUserRole.colors?.primaryColor ?? existingUserRole.color;
     const oldSecondary = existingUserRole.colors?.secondaryColor ?? null;
 
-    let newPrimary = clearPrimary
-        ? null
-        : validPrimaryColor
-          ? parseInt(validPrimaryColor.replace(/^#/, ""), 16)
-          : oldPrimary;
-    let newSecondary = clearSecondary
-        ? null
-        : validSecondaryColor
-          ? parseInt(validSecondaryColor.replace(/^#/, ""), 16)
-          : oldSecondary;
+    if (
+        !roleName &&
+        pickedPrimary === null &&
+        pickedSecondary === null &&
+        !rawEmoji &&
+        !oldPrimary &&
+        !oldSecondary &&
+        !existingUserRole.unicodeEmoji
+    ) {
+        return replyInteraction.followUp({
+            content: STRINGS.errors.noEditFieldsProvided,
+            flags: MessageFlags.Ephemeral,
+            allowedMentions: { parse: [] },
+        });
+    }
+
+    const hasEnhancedStyles = guild.features.includes("ENHANCED_ROLE_COLORS");
+    const editOptions = {
+        name: roleName || existingUserRole.name,
+        reason: STRINGS.messages.auditReasonUpdated(member.user.tag),
+    };
+
+    const newPrimary = pickedPrimary;
+    const newSecondary = pickedSecondary;
 
     if (newPrimary && newSecondary) {
         if (hasEnhancedStyles) {
@@ -457,7 +472,6 @@ async function handleEdit(
     const updatedRole = await existingUserRole.edit(editOptions);
 
     let replyMsg = STRINGS.messages.roleUpdated(updatedRole.id);
-
     let emojiStringForLog = null;
 
     if (clearEmoji) {
@@ -473,14 +487,14 @@ async function handleEdit(
         try {
             await updatedRole.edit({ icon: roleIconUrl, unicodeEmoji: null });
             replyMsg += STRINGS.messages.iconCustomUpdated;
-            emojiStringForLog = rawEmoji;
+            emojiStringForLog = emojiInput;
         } catch (error) {
             console.error("Failed to set role icon:", error);
             replyMsg += STRINGS.errors.iconFailed;
         }
     } else if (unicodeEmoji) {
         try {
-            await updatedRole.edit({ icon: null, unicodeEmoji: unicodeEmoji });
+            await updatedRole.edit({ icon: null, unicodeEmoji });
             replyMsg += STRINGS.messages.iconUnicodeUpdated(unicodeEmoji);
             emojiStringForLog = unicodeEmoji;
         } catch (error) {
@@ -489,15 +503,19 @@ async function handleEdit(
         }
     }
 
-    if (hasEnhancedStyles && validSecondaryColor) {
+    const secondaryApplied =
+        Boolean(newPrimary && newSecondary) && newSecondary !== oldSecondary;
+
+    if (hasEnhancedStyles && secondaryApplied) {
         replyMsg += STRINGS.messages.gradientApplied;
-    } else if (validSecondaryColor && !hasEnhancedStyles) {
+    } else if (secondaryApplied && !hasEnhancedStyles) {
         replyMsg += STRINGS.errors.gradientNotSupported;
     }
 
     await replyInteraction.followUp({
         content: replyMsg,
         flags: MessageFlags.Ephemeral,
+        allowedMentions: { parse: [] },
     });
 
     await sendLogMessage(
@@ -519,10 +537,7 @@ async function resolveRoleEmoji(client, guild, rawEmoji) {
         };
     }
 
-    const clearEmoji = ["none", "null", "false"].includes(
-        rawEmoji.toLowerCase(),
-    );
-    if (clearEmoji) {
+    if (["none", "null", "false"].includes(rawEmoji.toLowerCase())) {
         return {
             clearEmoji: true,
             roleIconUrl: null,
@@ -534,8 +549,9 @@ async function resolveRoleEmoji(client, guild, rawEmoji) {
     // Ensure global application emojis are synced/loaded
     await syncApplicationEmojis(client);
 
-    // 1. Custom emoji pattern: <:name:id> or <a:name:id>
-    const customEmojiMatch = rawEmoji.match(/<a?:.+:(\d+)>/);
+    // 1. Custom emoji pattern: <:name:id>, <a:name:id>, or raw emoji ID
+    const customEmojiMatch =
+        rawEmoji.match(/<a?:.+:(\d+)>/) || rawEmoji.match(/^(\d{17,20})$/);
     if (customEmojiMatch) {
         const emojiId = customEmojiMatch[1];
         let emoji =
@@ -549,7 +565,6 @@ async function resolveRoleEmoji(client, guild, rawEmoji) {
 
         if (emoji) {
             return {
-                clearEmoji: false,
                 roleIconUrl: emoji.imageURL({ extension: "png" }),
                 unicodeEmoji: null,
                 error: null,
@@ -558,7 +573,6 @@ async function resolveRoleEmoji(client, guild, rawEmoji) {
 
         // Emojis from other servers or non-existent are rejected
         return {
-            clearEmoji: false,
             roleIconUrl: null,
             unicodeEmoji: null,
             error: STRINGS.errors.customEmojiNotFound,
@@ -566,8 +580,9 @@ async function resolveRoleEmoji(client, guild, rawEmoji) {
     }
 
     // 2. Coloned or plain name check for server or global application emoji
-    if (rawEmoji.includes(":")) {
-        const cleanName = rawEmoji.replace(/^:|:$/g, "").trim().toLowerCase();
+    const cleanName = rawEmoji.replace(/^:|:$/g, "").trim().toLowerCase();
+    const isColoned = rawEmoji.startsWith(":") && rawEmoji.endsWith(":");
+    if (cleanName) {
         const emoji =
             guild.emojis.cache.find(
                 (e) => e.name?.toLowerCase() === cleanName,
@@ -577,7 +592,6 @@ async function resolveRoleEmoji(client, guild, rawEmoji) {
             );
         if (emoji) {
             return {
-                clearEmoji: false,
                 roleIconUrl: emoji.imageURL({ extension: "png" }),
                 unicodeEmoji: null,
                 error: null,
@@ -585,9 +599,8 @@ async function resolveRoleEmoji(client, guild, rawEmoji) {
         }
 
         // If explicitly formatted with colons like :name: but not found, reject
-        if (rawEmoji.startsWith(":") && rawEmoji.endsWith(":")) {
+        if (isColoned) {
             return {
-                clearEmoji: false,
                 roleIconUrl: null,
                 unicodeEmoji: null,
                 error: STRINGS.errors.customEmojiNotFound,
@@ -597,7 +610,6 @@ async function resolveRoleEmoji(client, guild, rawEmoji) {
 
     // 3. Fallback to standard Unicode emoji
     return {
-        clearEmoji: false,
         roleIconUrl: null,
         unicodeEmoji: rawEmoji,
         error: null,
@@ -632,20 +644,10 @@ async function findUserCustomRole(interaction) {
     );
 
     const existingUserRole =
-        member.roles.cache.find((role) =>
-            customRolesInCategory.has(role.id),
-        ) || null;
+        member.roles.cache.find((role) => customRolesInCategory.has(role.id)) ||
+        null;
 
     return { existingUserRole, upperPosition, member };
-}
-
-function validateColor(color) {
-    if (!color) return null;
-    if (!color.startsWith("#")) {
-        color = `#${color}`;
-    }
-    const hexColorRegex = /^#([0-9A-F]{3}){1,2}$/i;
-    return hexColorRegex.test(color) ? color : false;
 }
 
 async function sendLogMessage(guild, action, role, member, emojiString) {
@@ -653,7 +655,12 @@ async function sendLogMessage(guild, action, role, member, emojiString) {
         const logChannel = await guild.channels.fetch(LOG_CHANNEL_ID);
         if (!logChannel || !logChannel.isTextBased()) return;
 
-        const logMessage = STRINGS.messages.logMessage(member.toString(), action, role.toString(), emojiString);
+        const logMessage = STRINGS.messages.logMessage(
+            member.toString(),
+            action,
+            role.toString(),
+            emojiString,
+        );
         await logChannel.send(logMessage);
     } catch (error) {
         console.error("Failed to send log message:", error);
